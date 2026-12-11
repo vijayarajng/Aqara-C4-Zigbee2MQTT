@@ -9,15 +9,6 @@ const ea = exposes.access;
 
 const manufacturerCode = 0x115f;
 const lumidef = {manufacturerCode, disableDefaultResponse: true};
-const lastReported = new Map();
-
-function positionKey(device, side) {
-    return `${device.ieeeAddr}:${side}`;
-}
-
-function sleep(ms) {
-    return new Promise((resolve) => setTimeout(resolve, ms));
-}
 
 function sideEndpointId(device, side) {
     const swapped = !!(device.meta && device.meta.swap_sides);
@@ -63,7 +54,6 @@ const fz_position = {
         if (side === 'both' && rightReversed(meta.device)) return;
         // Show the motor's own percentage. Fully closed reports 0, fully open reports 100.
         const position = raw;
-        lastReported.set(positionKey(meta.device, side), position);
         const payload = {[`position_${side}`]: position};
         if (position === 100) payload[`state_${side}`] = 'OPEN';
         if (position === 0) payload[`state_${side}`] = 'CLOSE';
@@ -99,8 +89,12 @@ function wireCommand(side, value, device) {
     return command;
 }
 
-function wirePercentage(value) {
-    return Number(value);
+function wirePercentage(side, value, device) {
+    const position = Number(value);
+    // Open and Close are reversed on the right motor, but the position command is not.
+    // Slider 100 (open) has to send 0, and slider 0 (closed) has to send 100.
+    if (side === 'right' && rightReversed(device)) return 100 - position;
+    return position;
 }
 
 async function commandSide(device, side, value) {
@@ -110,24 +104,9 @@ async function commandSide(device, side, value) {
 
 async function positionSide(device, side, value) {
     const ep = device.getEndpoint(sideEndpointId(device, side));
-    const target = Number(value);
-    const reported = lastReported.get(positionKey(device, side));
-    // Freshly calibrated closed is reported as 0. The first position command
-    // from there runs further closed and shifts the limit, including a command
-    // back to 0. Later moves already go the right way, so only this case is special.
-    if (side === 'right' && (reported === undefined || reported === 0)) {
-        if (target === 0) return;
-        await ep.command('closuresWindowCovering', wireCommand(side, 'OPEN', device), {});
-        const started = Date.now();
-        while (Date.now() - started < 1500) {
-            await sleep(100);
-            const pos = lastReported.get(positionKey(device, side));
-            if (pos !== undefined && pos > 0) break;
-        }
-        await ep.command('closuresWindowCovering', 'stop', {});
-        await sleep(250);
-    }
-    await ep.command('closuresWindowCovering', 'goToLiftPercentage', {percentageliftvalue: wirePercentage(target)});
+    await ep.command('closuresWindowCovering', 'goToLiftPercentage', {
+        percentageliftvalue: wirePercentage(side, value, device),
+    });
 }
 
 const tz_move = {
