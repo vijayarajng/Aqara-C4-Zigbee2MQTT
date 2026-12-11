@@ -52,8 +52,10 @@ const fz_position = {
         if (!side) return;
         // The combined endpoint reports one percentage and ignores the right-motor reverse.
         if (side === 'both' && rightReversed(meta.device)) return;
+        // This motor counts up as the curtain opens. 100 in the UI is fully open.
+        // The reversed right motor counts the other way, so flip that side only.
         const reversed = side === 'right' && rightReversed(meta.device);
-        const position = reversed ? raw : 100 - raw;
+        const position = reversed ? 100 - raw : raw;
         const payload = {[`position_${side}`]: position};
         if (position === 100) payload[`state_${side}`] = 'OPEN';
         if (position === 0) payload[`state_${side}`] = 'CLOSE';
@@ -91,7 +93,8 @@ function wireCommand(side, value, device) {
 
 function wirePercentage(side, value, device) {
     const reversed = side === 'right' && rightReversed(device);
-    return reversed ? Number(value) : 100 - Number(value);
+    const position = Number(value);
+    return reversed ? 100 - position : position;
 }
 
 async function commandSide(device, side, value) {
@@ -143,7 +146,11 @@ const tz_calibration = {
     convertSet: async (entity, key, value, meta) => {
         const side = key.slice('calibration_'.length);
         const ep = meta.device.getEndpoint(sideEndpointId(meta.device, side));
-        const lookup = {Start: 0x01, End: 0x02, Reset: 0x00};
+        const lookup = {
+            'Set fully open': 0x01,
+            'Set fully closed': 0x02,
+            Reset: 0x00,
+        };
         await ep.write('manuSpecificLumi', {0x0407: {value: lookup[value], type: 0x20}}, lumidef);
     },
 };
@@ -222,15 +229,15 @@ module.exports = {
         curtainCover('both', 'Both curtains'),
         curtainCover('left', 'Left curtain'),
         curtainCover('right', 'Right curtain'),
-        e.enum('calibration_both', ea.SET, ['Start', 'End', 'Reset'])
+        e.enum('calibration_both', ea.SET, ['Set fully open', 'Set fully closed', 'Reset'])
             .withLabel('Both calibration')
-            .withDescription('Set the same limits on both motors. Move both to one end, Start. Move both to the other end, End. Reset clears these limits.'),
-        e.enum('calibration_left', ea.SET, ['Start', 'End', 'Reset'])
+            .withDescription('Move both curtains to fully open, then Set fully open. Move both to fully closed, then Set fully closed. Reset clears these limits.'),
+        e.enum('calibration_left', ea.SET, ['Set fully open', 'Set fully closed', 'Reset'])
             .withLabel('Left calibration')
-            .withDescription('Limits for the left curtain only. Move the left curtain to one end, Start. Move it to the other end, End. Reset clears the left limits.'),
-        e.enum('calibration_right', ea.SET, ['Start', 'End', 'Reset'])
+            .withDescription('Move the left curtain to fully open, then Set fully open. Move it to fully closed, then Set fully closed. Reset clears the left limits.'),
+        e.enum('calibration_right', ea.SET, ['Set fully open', 'Set fully closed', 'Reset'])
             .withLabel('Right calibration')
-            .withDescription('Limits for the right curtain only. Move the right curtain to one end, Start. Move it to the other end, End. Reset clears the right limits.'),
+            .withDescription('Move the right curtain to fully open, then Set fully open. Move it to fully closed, then Set fully closed. Reset clears the right limits.'),
         e.binary('calibrated_both', ea.STATE, true, false).withLabel('Both calibrated').withDescription('Both motors have limits stored'),
         e.binary('calibrated_left', ea.STATE, true, false).withLabel('Left calibrated').withDescription('Left motor has limits stored'),
         e.binary('calibrated_right', ea.STATE, true, false).withLabel('Right calibrated').withDescription('Right motor has limits stored'),

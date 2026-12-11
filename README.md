@@ -34,16 +34,14 @@ Restart Zigbee2MQTT. The log should include `Loaded external converter 'aqara_c4
 | Reverse right | Flips the right panel. Both curtains then drives each motor separately so the right one stays flipped |
 | Swap sides | Renames which motor is left and which is right |
 
-100 on a position slider is fully open. 0 is that side's closed limit.
+100 on a position slider is fully open. 0 is fully closed. Close moves the number down.
 
 ## Calibrate one side
 
-Use this when the window is not in the middle of the wall and the panels should meet at the middle of the window.
+Use this when the window is not in the middle of the wall and the panels should meet at the middle of the window. Turn **Reverse right** on first if Open on the right panel moves it toward closed.
 
-1. Run the left panel to the left end of the track.
-2. On **Left calibration**, click **Reset**, then **Start**.
-3. Run the left panel until its edge is at the middle of the window.
-4. Click **End**.
+1. Run the left panel to the left end of the track. That is fully open.
+2. On **Left calibration**, click **Reset**, then **Set fully open**.
+3. Run the left panel until its edge is at the middle of the window. That is fully closed.
+4. Click **Set fully closed**.
 5. Repeat with the right panel, from the right end of the track to the same middle of the window.
-
-If **Open** on the right panel moves it toward closed, turn **Reverse right** on. The left panel is unchanged, and the limits do not need to be set again.
