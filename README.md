@@ -31,7 +31,7 @@ Restart Zigbee2MQTT. The log should include `Loaded external converter 'aqara_c4
 | Right curtain | Right panel only |
 | Left / Right calibration | Stores that panel's open and closed limits |
 | Reverse right | Flips Open, Close, and the position slider on the control named Right |
-| Swap sides | Renames which motor is left and which is right. Reverse right moves with that name |
+| Swap sides | Renames which motor is left and which is right. Reverse right stays on the motor it was set on |
 
 The two panels have different travel, so there is no combined control. In Home Assistant, add a cover group helper and put the left and right curtain covers in it.
 

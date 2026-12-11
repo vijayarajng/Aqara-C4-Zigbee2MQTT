@@ -38,6 +38,21 @@ function rightReversed(device) {
     return !!(device.meta && device.meta.reverse_right);
 }
 
+function reversedEndpointId(device) {
+    if (!rightReversed(device)) return null;
+    if (!device.meta) device.meta = {};
+    if (device.meta.reversed_endpoint !== 2 && device.meta.reversed_endpoint !== 3) {
+        device.meta.reversed_endpoint = sideEndpointId(device, 'right');
+        if (typeof device.save === 'function') device.save();
+    }
+    return device.meta.reversed_endpoint;
+}
+
+function sideIsReversed(device, side) {
+    const endpointId = reversedEndpointId(device);
+    return endpointId != null && sideEndpointId(device, side) === endpointId;
+}
+
 function curtainCover(side, title) {
     const cover = e.cover_position().withEndpoint(side);
     cover.withLabel(title);
@@ -64,7 +79,7 @@ const fz_position = {
         if (side === 'both' && rightReversed(meta.device)) return;
         // The reversed motor reports 0 at fully open and 100 at fully closed.
         // Show the opposite, so the slider matches the other curtain.
-        const position = side === 'right' && rightReversed(meta.device) ? 100 - raw : raw;
+        const position = sideIsReversed(meta.device, side) ? 100 - raw : raw;
         const payload = {[`position_${side}`]: position};
         if (position === 100) payload[`state_${side}`] = 'OPEN';
         if (position === 0) payload[`state_${side}`] = 'CLOSE';
@@ -94,7 +109,7 @@ const fz_lumi = {
 
 function wireCommand(side, value, device) {
     let command = {OPEN: 'upOpen', CLOSE: 'downClose', STOP: 'stop', open: 'upOpen', close: 'downClose', stop: 'stop'}[value];
-    const reversed = side === 'right' && rightReversed(device);
+    const reversed = sideIsReversed(device, side);
     if (reversed && command === 'upOpen') command = 'downClose';
     else if (reversed && command === 'downClose') command = 'upOpen';
     return command;
@@ -137,7 +152,7 @@ async function positionSide(device, side, value, meta) {
     const ui = Math.max(0, Math.min(100, Number(value)));
     // A position percentage from the closed stop runs the right motor past
     // that limit. Drive it with Open and Close, which already stop at the limits.
-    if (side === 'right' && rightReversed(device)) {
+    if (sideIsReversed(device, side)) {
         const key = aimKey(device, side);
         const current = aimed.has(key) ? aimed.get(key) : 0;
         if (Math.abs(ui - current) < 1) return;
@@ -219,7 +234,7 @@ const tz_calibration = {
         // own direction. Reverse right flips that direction, so the two ends swap.
         // Writing them unswapped stores the window as the open end: Open is then
         // rejected, and Close runs past the window.
-        const reversedRight = side === 'right' && rightReversed(meta.device);
+        const reversedRight = sideIsReversed(meta.device, side);
         const lookup = {
             'Set fully open': reversedRight ? 0x02 : 0x01,
             'Set fully closed': reversedRight ? 0x01 : 0x02,
@@ -277,6 +292,8 @@ const tz_reverse_right = {
     convertSet: async (entity, key, value, meta) => {
         if (!meta.device.meta) meta.device.meta = {};
         meta.device.meta.reverse_right = value;
+        if (value) meta.device.meta.reversed_endpoint = sideEndpointId(meta.device, 'right');
+        else delete meta.device.meta.reversed_endpoint;
         meta.device.save();
         return {state: {reverse_right: value}};
     },
@@ -330,7 +347,7 @@ module.exports = {
         e.binary('calibrated_right', ea.STATE, true, false).withLabel('Right calibrated').withDescription('Right motor has limits stored'),
         e.enum('motor_state', ea.STATE, ['Opening', 'Closing', 'Stopped', 'Blocked']).withLabel('Motor state').withDescription('Current motor state'),
         e.numeric('speed', ea.ALL).withLabel('Speed').withValueMin(1).withValueMax(100).withUnit('%').withDescription('Motor speed'),
-        e.binary('swap_sides', ea.STATE_SET, true, false).withLabel('Swap sides').withDescription('Swap which motor is called left and which is called right. Reverse right follows the control named Right.').withCategory('config'),
+        e.binary('swap_sides', ea.STATE_SET, true, false).withLabel('Swap sides').withDescription('Swap which motor is called left and which is called right. Reverse right stays on the same motor.').withCategory('config'),
         e.binary('reverse_right', ea.STATE_SET, true, false).withLabel('Reverse right').withDescription('Open, Close, and the position slider are backwards on the control named Right').withCategory('config'),
     ],
     configure: async (device, coordinatorEndpoint) => {
