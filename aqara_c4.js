@@ -11,8 +11,8 @@ const manufacturerCode = 0x115f;
 const lumidef = {manufacturerCode, disableDefaultResponse: true};
 const lastReported = new Map();
 
-function positionKey(device, side) {
-    return `${device.ieeeAddr}:${side}`;
+function positionKey(device, endpointId) {
+    return `${device.ieeeAddr}:${endpointId}`;
 }
 
 function sleep(ms) {
@@ -63,7 +63,7 @@ const fz_position = {
         if (side === 'both' && rightReversed(meta.device)) return;
         // Show the motor's own percentage. Fully closed reports 0, fully open reports 100.
         const position = raw;
-        lastReported.set(positionKey(meta.device, side), position);
+        lastReported.set(positionKey(meta.device, msg.endpoint.ID), position);
         const payload = {[`position_${side}`]: position};
         if (position === 100) payload[`state_${side}`] = 'OPEN';
         if (position === 0) payload[`state_${side}`] = 'CLOSE';
@@ -115,7 +115,7 @@ async function commandSide(device, side, value) {
 async function positionSide(device, side, value) {
     const ep = device.getEndpoint(sideEndpointId(device, side));
     const ui = Number(value);
-    const reported = lastReported.get(positionKey(device, side));
+    const reported = lastReported.get(positionKey(device, sideEndpointId(device, side)));
     // Right after Set fully closed the motor reports 0. A position command
     // from there is a full close, so a small slider step runs past the limit.
     // Use the Open command, which already moves the right way, and skip the
@@ -127,7 +127,7 @@ async function positionSide(device, side, value) {
         const limit = Math.min(8000, 300 + ui * 70);
         while (Date.now() - started < limit) {
             await sleep(100);
-            const pos = lastReported.get(positionKey(device, side));
+            const pos = lastReported.get(positionKey(device, sideEndpointId(device, side)));
             if (pos !== undefined && pos >= ui) break;
         }
         await ep.command('closuresWindowCovering', 'stop', {});
@@ -269,8 +269,8 @@ module.exports = {
         e.binary('calibrated_right', ea.STATE, true, false).withLabel('Right calibrated').withDescription('Right motor has limits stored'),
         e.enum('motor_state', ea.STATE, ['Opening', 'Closing', 'Stopped', 'Blocked']).withLabel('Motor state').withDescription('Current motor state'),
         e.numeric('speed', ea.ALL).withLabel('Speed').withValueMin(1).withValueMax(100).withUnit('%').withDescription('Motor speed'),
-        e.binary('swap_sides', ea.STATE_SET, true, false).withLabel('Swap sides').withDescription('Swap which motor is called left and which is called right').withCategory('config'),
-        e.binary('reverse_right', ea.STATE_SET, true, false).withLabel('Reverse right').withDescription('Open and Close are backwards on the right curtain').withCategory('config'),
+        e.binary('swap_sides', ea.STATE_SET, true, false).withLabel('Swap sides').withDescription('Swap which motor is called left and which is called right. Reverse right follows the control named Right.').withCategory('config'),
+        e.binary('reverse_right', ea.STATE_SET, true, false).withLabel('Reverse right').withDescription('Open, Close, and the position slider are backwards on the control named Right').withCategory('config'),
     ],
     configure: async (device, coordinatorEndpoint) => {
         for (const endpointId of [1, 2, 3]) {
