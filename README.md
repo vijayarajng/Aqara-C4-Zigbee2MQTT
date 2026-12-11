@@ -1,0 +1,47 @@
+# Aqara C4 Zigbee2MQTT
+
+External converter for the Aqara Smart Curtain Motor C4 (`lumi.curtain.acn010`, model DSKDJ11LM).
+
+Zigbee2MQTT does not include this motor. The converter adds separate controls for both curtains, the left curtain, and the right curtain, plus per-side calibration.
+
+## Install
+
+Zigbee2MQTT 2.11 and newer ignores external converters until this is in `configuration.yaml` (the Raw tab in Zigbee2MQTT settings). Restart after saving.
+
+```yaml
+advanced:
+  enable_external_js: true
+```
+
+Copy `aqara_c4.js` to the `external_converters` folder next to that `configuration.yaml`. On the Home Assistant app that path is:
+
+```text
+config/zigbee2mqtt/external_converters/aqara_c4.js
+```
+
+Restart Zigbee2MQTT. The log should include `Loaded external converter 'aqara_c4.js'.`
+
+## Controls
+
+| Control | What it does |
+|---|---|
+| Both curtains | Moves both panels together |
+| Left curtain | Left panel only |
+| Right curtain | Right panel only |
+| Left / Right calibration | Stores that panel's open and closed limits |
+| Reverse right | Flips Open and Close on the right panel only |
+| Swap sides | Renames which motor is left and which is right |
+
+100 on a position slider is fully open. 0 is that side's closed limit.
+
+## Calibrate one side
+
+Use this when the window is not in the middle of the wall and the panels should meet at the middle of the window.
+
+1. Run the left panel to the left end of the track.
+2. On **Left calibration**, click **Reset**, then **Start**.
+3. Run the left panel until its edge is at the middle of the window.
+4. Click **End**.
+5. Repeat with the right panel, from the right end of the track to the same middle of the window.
+
+If **Open** on the right panel moves it toward closed, turn **Reverse right** on. The left panel is unchanged, and the limits do not need to be set again.

@@ -1,0 +1,221 @@
+const m = require('zigbee-herdsman-converters/lib/modernExtend');
+const exposes = require('zigbee-herdsman-converters/lib/exposes');
+const e = exposes.presets;
+const ea = exposes.access;
+
+const manufacturerCode = 0x115f;
+const lumidef = {manufacturerCode, disableDefaultResponse: true};
+
+function sideEndpointId(device, side) {
+    const swapped = !!(device.meta && device.meta.swap_sides);
+    if (side === 'both') return 1;
+    if (side === 'left') return swapped ? 3 : 2;
+    return swapped ? 2 : 3;
+}
+
+function sideFromEndpointId(device, endpointId) {
+    const swapped = !!(device.meta && device.meta.swap_sides);
+    if (endpointId === 1) return 'both';
+    if (endpointId === (swapped ? 3 : 2)) return 'left';
+    if (endpointId === (swapped ? 2 : 3)) return 'right';
+}
+
+function rightReversed(device) {
+    return !!(device.meta && device.meta.reverse_right);
+}
+
+function curtainCover(side, title) {
+    const cover = e.cover_position().withEndpoint(side);
+    cover.withLabel(title);
+    for (const feature of cover.features) {
+        if (feature.name === 'state') {
+            feature.withLabel(title).withDescription(`Open, close, or stop the ${title.toLowerCase()}`);
+        }
+        if (feature.name === 'position') {
+            feature.withLabel(`${title} position`).withDescription(`Position of the ${title.toLowerCase()}. 100 is fully open, 0 is the closed limit for this side.`);
+        }
+    }
+    return cover;
+}
+
+const fz_position = {
+    cluster: 'closuresWindowCovering',
+    type: ['attributeReport', 'readResponse'],
+    convert: (model, msg, publish, options, meta) => {
+        const raw = msg.data.currentPositionLiftPercentage;
+        if (raw === undefined || raw > 100) return;
+        const side = sideFromEndpointId(meta.device, msg.endpoint.ID);
+        if (!side) return;
+        const reversed = side === 'right' && rightReversed(meta.device);
+        const position = reversed ? raw : 100 - raw;
+        const payload = {[`position_${side}`]: position};
+        if (position === 100) payload[`state_${side}`] = 'OPEN';
+        if (position === 0) payload[`state_${side}`] = 'CLOSE';
+        return payload;
+    },
+};
+
+const fz_lumi = {
+    cluster: 'manuSpecificLumi',
+    type: ['attributeReport', 'readResponse'],
+    convert: (model, msg, publish, options, meta) => {
+        const payload = {};
+        const calibrated = msg.data.curtainCalibrated !== undefined ? msg.data.curtainCalibrated : msg.data[0x0402];
+        if (calibrated !== undefined) {
+            const side = sideFromEndpointId(meta.device, msg.endpoint.ID);
+            if (side) payload[`calibrated_${side}`] = calibrated === 1 || calibrated === true;
+        }
+        if (msg.data[0x0421] !== undefined && msg.endpoint.ID === 1) {
+            payload.motor_state = {0: 'Closing', 1: 'Opening', 2: 'Stopped', 3: 'Blocked'}[msg.data[0x0421]];
+        }
+        if (msg.data[0x043b] !== undefined && msg.endpoint.ID === 1) {
+            payload.speed = msg.data[0x043b];
+        }
+        return payload;
+    },
+};
+
+const tz_move = {
+    key: ['state_both', 'state_left', 'state_right'],
+    convertSet: async (entity, key, value, meta) => {
+        const side = key.slice('state_'.length);
+        const ep = meta.device.getEndpoint(sideEndpointId(meta.device, side));
+        let command = {OPEN: 'upOpen', CLOSE: 'downClose', STOP: 'stop', open: 'upOpen', close: 'downClose', stop: 'stop'}[value];
+        const reversed = side === 'right' && rightReversed(meta.device);
+        if (reversed && command === 'upOpen') command = 'downClose';
+        else if (reversed && command === 'downClose') command = 'upOpen';
+        await ep.command('closuresWindowCovering', command, {});
+    },
+};
+
+const tz_position = {
+    key: ['position_both', 'position_left', 'position_right'],
+    convertSet: async (entity, key, value, meta) => {
+        const side = key.slice('position_'.length);
+        const ep = meta.device.getEndpoint(sideEndpointId(meta.device, side));
+        const reversed = side === 'right' && rightReversed(meta.device);
+        const percentage = reversed ? Number(value) : 100 - Number(value);
+        await ep.command('closuresWindowCovering', 'goToLiftPercentage', {percentageliftvalue: percentage});
+        return {state: {[key]: Number(value)}};
+    },
+    convertGet: async (entity, key, meta) => {
+        const side = key.slice('position_'.length);
+        const ep = meta.device.getEndpoint(sideEndpointId(meta.device, side));
+        await ep.read('closuresWindowCovering', ['currentPositionLiftPercentage']);
+    },
+};
+
+const tz_calibration = {
+    key: ['calibration_both', 'calibration_left', 'calibration_right'],
+    convertSet: async (entity, key, value, meta) => {
+        const side = key.slice('calibration_'.length);
+        const ep = meta.device.getEndpoint(sideEndpointId(meta.device, side));
+        const lookup = {Start: 0x01, End: 0x02, Reset: 0x00};
+        await ep.write('manuSpecificLumi', {0x0407: {value: lookup[value], type: 0x20}}, lumidef);
+    },
+};
+
+const tz_speed = {
+    key: ['speed'],
+    convertSet: async (entity, key, value, meta) => {
+        const ep = meta.device.getEndpoint(1);
+        await ep.write('manuSpecificLumi', {0x043b: {value: Number(value), type: 0x20}}, lumidef);
+        return {state: {speed: Number(value)}};
+    },
+    convertGet: async (entity, key, meta) => {
+        await meta.device.getEndpoint(1).read('manuSpecificLumi', [0x043b], lumidef);
+    },
+};
+
+const tz_swap_sides = {
+    key: ['swap_sides'],
+    convertSet: async (entity, key, value, meta) => {
+        if (!meta.device.meta) meta.device.meta = {};
+        meta.device.meta.swap_sides = value;
+        meta.device.save();
+        return {state: {swap_sides: value}};
+    },
+    convertGet: async (entity, key, meta) => {
+        return {state: {swap_sides: !!(meta.device.meta && meta.device.meta.swap_sides)}};
+    },
+};
+
+const tz_reverse_right = {
+    key: ['reverse_right'],
+    convertSet: async (entity, key, value, meta) => {
+        if (!meta.device.meta) meta.device.meta = {};
+        meta.device.meta.reverse_right = value;
+        meta.device.save();
+        return {state: {reverse_right: value}};
+    },
+    convertGet: async (entity, key, meta) => {
+        return {state: {reverse_right: !!(meta.device.meta && meta.device.meta.reverse_right)}};
+    },
+};
+
+module.exports = {
+    zigbeeModel: ['lumi.curtain.acn010'],
+    model: 'lumi.curtain.acn010',
+    vendor: 'Aqara',
+    description: 'Aqara Smart Curtain Motor C4',
+    fromZigbee: [fz_position, fz_lumi],
+    toZigbee: [tz_move, tz_position, tz_calibration, tz_speed, tz_swap_sides, tz_reverse_right],
+    extend: [
+        m.deviceAddCustomCluster('manuSpecificLumi', {
+            name: 'manuSpecificLumi',
+            ID: 0xfcc0,
+            manufacturerCode,
+            attributes: {
+                curtainReverse: {name: 'curtainReverse', ID: 0x0400, type: 0x10, write: true},
+                curtainHandOpen: {name: 'curtainHandOpen', ID: 0x0401, type: 0x10, write: true},
+                curtainCalibrated: {name: 'curtainCalibrated', ID: 0x0402, type: 0x10},
+            },
+            commands: {},
+            commandsResponse: {},
+        }),
+        m.binary({
+            name: 'hand_open',
+            cluster: 'manuSpecificLumi',
+            attribute: 'curtainHandOpen',
+            description: 'Pulling the curtain by hand starts the motor',
+            valueOn: [true, 1],
+            valueOff: [false, 0],
+            zigbeeCommandOptions: {manufacturerCode},
+            access: 'ALL',
+            entityCategory: 'config',
+        }),
+    ],
+    exposes: [
+        curtainCover('both', 'Both curtains'),
+        curtainCover('left', 'Left curtain'),
+        curtainCover('right', 'Right curtain'),
+        e.enum('calibration_both', ea.SET, ['Start', 'End', 'Reset'])
+            .withLabel('Both calibration')
+            .withDescription('Set the same limits on both motors. Move both to one end, Start. Move both to the other end, End. Reset clears these limits.'),
+        e.enum('calibration_left', ea.SET, ['Start', 'End', 'Reset'])
+            .withLabel('Left calibration')
+            .withDescription('Limits for the left curtain only. Move the left curtain to one end, Start. Move it to the other end, End. Reset clears the left limits.'),
+        e.enum('calibration_right', ea.SET, ['Start', 'End', 'Reset'])
+            .withLabel('Right calibration')
+            .withDescription('Limits for the right curtain only. Move the right curtain to one end, Start. Move it to the other end, End. Reset clears the right limits.'),
+        e.binary('calibrated_both', ea.STATE, true, false).withLabel('Both calibrated').withDescription('Both motors have limits stored'),
+        e.binary('calibrated_left', ea.STATE, true, false).withLabel('Left calibrated').withDescription('Left motor has limits stored'),
+        e.binary('calibrated_right', ea.STATE, true, false).withLabel('Right calibrated').withDescription('Right motor has limits stored'),
+        e.enum('motor_state', ea.STATE, ['Opening', 'Closing', 'Stopped', 'Blocked']).withLabel('Motor state').withDescription('Current motor state'),
+        e.numeric('speed', ea.ALL).withLabel('Speed').withValueMin(1).withValueMax(100).withUnit('%').withDescription('Motor speed'),
+        e.binary('swap_sides', ea.STATE_SET, true, false).withLabel('Swap sides').withDescription('Swap which motor is called left and which is called right').withCategory('config'),
+        e.binary('reverse_right', ea.STATE_SET, true, false).withLabel('Reverse right').withDescription('Open and Close are backwards on the right curtain').withCategory('config'),
+    ],
+    configure: async (device, coordinatorEndpoint) => {
+        for (const endpointId of [1, 2, 3]) {
+            const ep = device.getEndpoint(endpointId);
+            await ep.bind('closuresWindowCovering', coordinatorEndpoint);
+            await ep.configureReporting('closuresWindowCovering', [{
+                attribute: 'currentPositionLiftPercentage',
+                minimumReportInterval: 1,
+                maximumReportInterval: 65000,
+                reportableChange: 1,
+            }]);
+        }
+    },
+};
