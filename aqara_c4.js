@@ -139,18 +139,29 @@ async function positionSide(device, side, value, meta) {
         const key = aimKey(device, side);
         const current = aimed.has(key) ? aimed.get(key) : 0;
         if (Math.abs(ui - current) < 1) return;
-        // The first move after Set fully closed must not be a close or a
-        // position command. Both of those run past the stop. Only Open is safe,
-        // and only for a short time.
-        const opening = justClosed.get(key) ? true : ui > current;
+        // Increases were recorded even though a short Open never left the stop.
+        // The next decrease then sent Close from the closed limit and ran past it.
+        // Until an Open has actually run, ignore anything that is not an increase.
+        if (justClosed.get(key)) {
+            if (ui <= current) return;
+            const command = wireCommand(side, 'OPEN', device);
+            if (meta && meta.logger) meta.logger.info(`C4 ${side} leave closed stop via ${command} for 1500ms`);
+            await ep.command('closuresWindowCovering', command, {});
+            await sleep(1500);
+            await ep.command('closuresWindowCovering', 'stop', {});
+            justClosed.set(key, false);
+            aimed.set(key, ui);
+            watchPosition(device, side);
+            return;
+        }
+        const opening = ui > current;
         if (!opening && current <= 0) return;
         const command = wireCommand(side, opening ? 'OPEN' : 'CLOSE', device);
-        const ms = justClosed.get(key) ? 400 : Math.min(4000, Math.max(250, Math.abs(ui - current) * 40));
+        const ms = Math.min(4000, Math.max(1000, Math.abs(ui - current) * 40));
         if (meta && meta.logger) meta.logger.info(`C4 ${side} ${current} -> ${ui} via ${command} for ${ms}ms`);
         await ep.command('closuresWindowCovering', command, {});
         await sleep(ms);
         await ep.command('closuresWindowCovering', 'stop', {});
-        justClosed.set(key, false);
         aimed.set(key, ui);
         watchPosition(device, side);
         return;
