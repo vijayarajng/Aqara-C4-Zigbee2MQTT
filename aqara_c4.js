@@ -9,6 +9,15 @@ const ea = exposes.access;
 
 const manufacturerCode = 0x115f;
 const lumidef = {manufacturerCode, disableDefaultResponse: true};
+const aimed = new Map();
+
+function aimKey(device, side) {
+    return `${device.ieeeAddr}:${sideEndpointId(device, side)}`;
+}
+
+function sleep(ms) {
+    return new Promise((resolve) => setTimeout(resolve, ms));
+}
 
 function sideEndpointId(device, side) {
     const swapped = !!(device.meta && device.meta.swap_sides);
@@ -52,9 +61,7 @@ const fz_position = {
         if (!side) return;
         // The combined endpoint reports one percentage and ignores the right-motor reverse.
         if (side === 'both' && rightReversed(meta.device)) return;
-        // Right motor reports a higher number as it closes. Show the opposite,
-        // so 100 on the slider is open and 0 is closed.
-        const position = side === 'right' && rightReversed(meta.device) ? 100 - raw : raw;
+        const position = raw;
         const payload = {[`position_${side}`]: position};
         if (position === 100) payload[`state_${side}`] = 'OPEN';
         if (position === 0) payload[`state_${side}`] = 'CLOSE';
@@ -90,22 +97,56 @@ function wireCommand(side, value, device) {
     return command;
 }
 
-function wirePercentage(side, value, device) {
-    const position = Number(value);
-    if (side === 'right' && rightReversed(device)) return 100 - position;
-    return position;
+function wirePercentage(value) {
+    return Number(value);
+}
+
+async function readPosition(device, side) {
+    const ep = device.getEndpoint(sideEndpointId(device, side));
+    await ep.read('closuresWindowCovering', ['currentPositionLiftPercentage']);
+}
+
+function watchPosition(device, side) {
+    const run = async () => {
+        for (let i = 0; i < 8; i++) {
+            await sleep(500);
+            try {
+                await readPosition(device, side);
+            } catch (err) {
+                // The motor often ignores a position read while it is moving.
+            }
+        }
+    };
+    run();
 }
 
 async function commandSide(device, side, value) {
     const ep = device.getEndpoint(sideEndpointId(device, side));
     await ep.command('closuresWindowCovering', wireCommand(side, value, device), {});
+    const motion = String(value).toLowerCase();
+    if (motion === 'open') aimed.set(aimKey(device, side), 100);
+    if (motion === 'close') aimed.set(aimKey(device, side), 0);
+    if (motion !== 'stop') watchPosition(device, side);
 }
 
 async function positionSide(device, side, value) {
     const ep = device.getEndpoint(sideEndpointId(device, side));
-    await ep.command('closuresWindowCovering', 'goToLiftPercentage', {
-        percentageliftvalue: wirePercentage(side, value, device),
-    });
+    const ui = Math.max(0, Math.min(100, Number(value)));
+    // A position percentage from the closed stop runs the right motor past
+    // that limit. Drive it with Open and Close, which already stop at the limits.
+    if (side === 'right' && rightReversed(device)) {
+        const key = aimKey(device, side);
+        const current = aimed.has(key) ? aimed.get(key) : 0;
+        if (Math.abs(ui - current) < 1) return;
+        await ep.command('closuresWindowCovering', wireCommand(side, ui > current ? 'OPEN' : 'CLOSE', device), {});
+        await sleep(Math.min(12000, Math.max(250, Math.abs(ui - current) * 90)));
+        await ep.command('closuresWindowCovering', 'stop', {});
+        aimed.set(key, ui);
+        watchPosition(device, side);
+        return;
+    }
+    await ep.command('closuresWindowCovering', 'goToLiftPercentage', {percentageliftvalue: wirePercentage(ui)});
+    watchPosition(device, side);
 }
 
 const tz_move = {
@@ -120,6 +161,10 @@ const tz_move = {
             return;
         }
         await commandSide(meta.device, side, value);
+        const motion = String(value).toUpperCase();
+        if (motion === 'STOP') return;
+        const position = motion === 'OPEN' ? 100 : 0;
+        return {state: {[`position_${side}`]: position, [`state_${side}`]: motion}};
     },
 };
 
@@ -153,6 +198,15 @@ const tz_calibration = {
             Reset: 0x00,
         };
         await ep.write('manuSpecificLumi', {0x0407: {value: lookup[value], type: 0x20}}, lumidef);
+        const remembered = aimKey(meta.device, side);
+        if (value === 'Set fully open') aimed.set(remembered, 100);
+        if (value === 'Set fully closed') aimed.set(remembered, 0);
+        if (value === 'Reset') aimed.delete(remembered);
+        if (value === 'Reset') return;
+        return {state: {
+            [`position_${side}`]: value === 'Set fully open' ? 100 : 0,
+            [`state_${side}`]: value === 'Set fully open' ? 'OPEN' : 'CLOSE',
+        }};
     },
 };
 
