@@ -213,9 +213,14 @@ const tz_calibration = {
     convertSet: async (entity, key, value, meta) => {
         const side = key.slice('calibration_'.length);
         const ep = meta.device.getEndpoint(sideEndpointId(meta.device, side));
+        // 0x01 is the motor's open end and 0x02 is its closed end, in the motor's
+        // own direction. Reverse right flips that direction, so the two ends swap.
+        // Writing them unswapped stores the window as the open end: Open is then
+        // rejected, and Close runs past the window.
+        const reversedRight = side === 'right' && rightReversed(meta.device);
         const lookup = {
-            'Set fully open': 0x01,
-            'Set fully closed': 0x02,
+            'Set fully open': reversedRight ? 0x02 : 0x01,
+            'Set fully closed': reversedRight ? 0x01 : 0x02,
             Reset: 0x00,
         };
         await ep.write('manuSpecificLumi', {0x0407: {value: lookup[value], type: 0x20}}, lumidef);

@@ -46,3 +46,5 @@ Use this when the window is not in the middle of the wall and the panels should 
 3. Run the left panel until its edge is at the middle of the window. That is fully closed.
 4. Click **Set fully closed**.
 5. Repeat with the right panel, from the right end of the track to the same middle of the window.
+
+With **Reverse right** on, those two right-side buttons write the opposite motor values. The right motor's own open direction is backwards, so the window has to be stored as its closed end. Reset the right side before setting the ends again. Otherwise the motor treats the window as fully open, refuses Open, and runs Close past the window.
