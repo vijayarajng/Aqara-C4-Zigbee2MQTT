@@ -138,9 +138,11 @@ async function positionSide(device, side, value) {
         const key = aimKey(device, side);
         const current = aimed.has(key) ? aimed.get(key) : 0;
         if (Math.abs(ui - current) < 1) return;
-        await ep.command('closuresWindowCovering', wireCommand(side, ui > current ? 'OPEN' : 'CLOSE', device), {});
-        await sleep(Math.min(12000, Math.max(250, Math.abs(ui - current) * 90)));
-        await ep.command('closuresWindowCovering', 'stop', {});
+        const opts = {disableDefaultResponse: true, timeout: 300};
+        const hold = Math.min(700, Math.max(120, Math.abs(ui - current) * 15));
+        await ep.command('closuresWindowCovering', wireCommand(side, ui > current ? 'OPEN' : 'CLOSE', device), {}, opts);
+        await sleep(hold);
+        await ep.command('closuresWindowCovering', 'stop', {}, opts);
         aimed.set(key, ui);
         watchPosition(device, side);
         return;
