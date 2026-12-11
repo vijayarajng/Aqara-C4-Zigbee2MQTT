@@ -52,10 +52,10 @@ const fz_position = {
         if (!side) return;
         // The combined endpoint reports one percentage and ignores the right-motor reverse.
         if (side === 'both' && rightReversed(meta.device)) return;
-        // This motor counts up as the curtain opens. 100 in the UI is fully open.
-        // The reversed right motor counts the other way, so flip that side only.
-        const reversed = side === 'right' && rightReversed(meta.device);
-        const position = reversed ? 100 - raw : raw;
+        // 100 is fully open and 0 is fully closed, matching the value the motor reports.
+        // Reverse right only swaps the Open and Close buttons. Flipping the percentage
+        // as well makes a closed curtain show 100 and drives it further closed.
+        const position = raw;
         const payload = {[`position_${side}`]: position};
         if (position === 100) payload[`state_${side}`] = 'OPEN';
         if (position === 0) payload[`state_${side}`] = 'CLOSE';
@@ -91,10 +91,8 @@ function wireCommand(side, value, device) {
     return command;
 }
 
-function wirePercentage(side, value, device) {
-    const reversed = side === 'right' && rightReversed(device);
-    const position = Number(value);
-    return reversed ? 100 - position : position;
+function wirePercentage(value) {
+    return Number(value);
 }
 
 async function commandSide(device, side, value) {
@@ -104,7 +102,7 @@ async function commandSide(device, side, value) {
 
 async function positionSide(device, side, value) {
     const ep = device.getEndpoint(sideEndpointId(device, side));
-    await ep.command('closuresWindowCovering', 'goToLiftPercentage', {percentageliftvalue: wirePercentage(side, value, device)});
+    await ep.command('closuresWindowCovering', 'goToLiftPercentage', {percentageliftvalue: wirePercentage(value)});
 }
 
 const tz_move = {
