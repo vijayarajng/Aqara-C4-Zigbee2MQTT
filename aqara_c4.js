@@ -62,7 +62,9 @@ const fz_position = {
         if (!side) return;
         // The combined endpoint reports one percentage and ignores the right-motor reverse.
         if (side === 'both' && rightReversed(meta.device)) return;
-        const position = raw;
+        // The reversed motor reports 0 at fully open and 100 at fully closed.
+        // Show the opposite, so the slider matches the other curtain.
+        const position = side === 'right' && rightReversed(meta.device) ? 100 - raw : raw;
         const payload = {[`position_${side}`]: position};
         if (position === 100) payload[`state_${side}`] = 'OPEN';
         if (position === 0) payload[`state_${side}`] = 'CLOSE';
