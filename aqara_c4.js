@@ -9,6 +9,15 @@ const ea = exposes.access;
 
 const manufacturerCode = 0x115f;
 const lumidef = {manufacturerCode, disableDefaultResponse: true};
+const lastReported = new Map();
+
+function positionKey(device, side) {
+    return `${device.ieeeAddr}:${side}`;
+}
+
+function sleep(ms) {
+    return new Promise((resolve) => setTimeout(resolve, ms));
+}
 
 function sideEndpointId(device, side) {
     const swapped = !!(device.meta && device.meta.swap_sides);
@@ -54,6 +63,7 @@ const fz_position = {
         if (side === 'both' && rightReversed(meta.device)) return;
         // Show the motor's own percentage. Fully closed reports 0, fully open reports 100.
         const position = raw;
+        lastReported.set(positionKey(meta.device, side), position);
         const payload = {[`position_${side}`]: position};
         if (position === 100) payload[`state_${side}`] = 'OPEN';
         if (position === 0) payload[`state_${side}`] = 'CLOSE';
@@ -104,8 +114,27 @@ async function commandSide(device, side, value) {
 
 async function positionSide(device, side, value) {
     const ep = device.getEndpoint(sideEndpointId(device, side));
+    const ui = Number(value);
+    const reported = lastReported.get(positionKey(device, side));
+    // Right after Set fully closed the motor reports 0. A position command
+    // from there is a full close, so a small slider step runs past the limit.
+    // Use the Open command, which already moves the right way, and skip the
+    // position command until the motor has left that stop.
+    if (side === 'right' && rightReversed(device) && (reported === undefined || reported === 0)) {
+        if (ui <= 0) return;
+        await ep.command('closuresWindowCovering', wireCommand(side, 'OPEN', device), {});
+        const started = Date.now();
+        const limit = Math.min(8000, 300 + ui * 70);
+        while (Date.now() - started < limit) {
+            await sleep(100);
+            const pos = lastReported.get(positionKey(device, side));
+            if (pos !== undefined && pos >= ui) break;
+        }
+        await ep.command('closuresWindowCovering', 'stop', {});
+        return;
+    }
     await ep.command('closuresWindowCovering', 'goToLiftPercentage', {
-        percentageliftvalue: wirePercentage(side, value, device),
+        percentageliftvalue: wirePercentage(side, ui, device),
     });
 }
 
