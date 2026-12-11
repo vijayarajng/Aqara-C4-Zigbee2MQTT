@@ -9,6 +9,15 @@ const ea = exposes.access;
 
 const manufacturerCode = 0x115f;
 const lumidef = {manufacturerCode, disableDefaultResponse: true};
+const lastReported = new Map();
+
+function positionKey(device, side) {
+    return `${device.ieeeAddr}:${side}`;
+}
+
+function sleep(ms) {
+    return new Promise((resolve) => setTimeout(resolve, ms));
+}
 
 function sideEndpointId(device, side) {
     const swapped = !!(device.meta && device.meta.swap_sides);
@@ -54,6 +63,7 @@ const fz_position = {
         if (side === 'both' && rightReversed(meta.device)) return;
         // Show the motor's own percentage. Fully closed reports 0, fully open reports 100.
         const position = raw;
+        lastReported.set(positionKey(meta.device, side), position);
         const payload = {[`position_${side}`]: position};
         if (position === 100) payload[`state_${side}`] = 'OPEN';
         if (position === 0) payload[`state_${side}`] = 'CLOSE';
@@ -89,12 +99,8 @@ function wireCommand(side, value, device) {
     return command;
 }
 
-function wirePercentage(side, value, device) {
-    const position = Number(value);
-    // The right motor reports 0 at fully closed, but its position command treats
-    // 0 as open and 100 as closed. A higher command from 0 drives it further closed.
-    if (side === 'right' && rightReversed(device)) return 100 - position;
-    return position;
+function wirePercentage(value) {
+    return Number(value);
 }
 
 async function commandSide(device, side, value) {
@@ -104,7 +110,24 @@ async function commandSide(device, side, value) {
 
 async function positionSide(device, side, value) {
     const ep = device.getEndpoint(sideEndpointId(device, side));
-    await ep.command('closuresWindowCovering', 'goToLiftPercentage', {percentageliftvalue: wirePercentage(side, value, device)});
+    const target = Number(value);
+    const reported = lastReported.get(positionKey(device, side));
+    // Freshly calibrated closed is reported as 0. The first position command
+    // from there runs further closed and shifts the limit, including a command
+    // back to 0. Later moves already go the right way, so only this case is special.
+    if (side === 'right' && (reported === undefined || reported === 0)) {
+        if (target === 0) return;
+        await ep.command('closuresWindowCovering', wireCommand(side, 'OPEN', device), {});
+        const started = Date.now();
+        while (Date.now() - started < 1500) {
+            await sleep(100);
+            const pos = lastReported.get(positionKey(device, side));
+            if (pos !== undefined && pos > 0) break;
+        }
+        await ep.command('closuresWindowCovering', 'stop', {});
+        await sleep(250);
+    }
+    await ep.command('closuresWindowCovering', 'goToLiftPercentage', {percentageliftvalue: wirePercentage(target)});
 }
 
 const tz_move = {
@@ -226,19 +249,14 @@ module.exports = {
         }),
     ],
     exposes: [
-        curtainCover('both', 'Both curtains'),
         curtainCover('left', 'Left curtain'),
         curtainCover('right', 'Right curtain'),
-        e.enum('calibration_both', ea.SET, ['Set fully open', 'Set fully closed', 'Reset'])
-            .withLabel('Both calibration')
-            .withDescription('Move both curtains to fully open, then Set fully open. Move both to fully closed, then Set fully closed. Reset clears these limits.'),
         e.enum('calibration_left', ea.SET, ['Set fully open', 'Set fully closed', 'Reset'])
             .withLabel('Left calibration')
             .withDescription('Move the left curtain to fully open, then Set fully open. Move it to fully closed, then Set fully closed. Reset clears the left limits.'),
         e.enum('calibration_right', ea.SET, ['Set fully open', 'Set fully closed', 'Reset'])
             .withLabel('Right calibration')
             .withDescription('Move the right curtain to fully open, then Set fully open. Move it to fully closed, then Set fully closed. Reset clears the right limits.'),
-        e.binary('calibrated_both', ea.STATE, true, false).withLabel('Both calibrated').withDescription('Both motors have limits stored'),
         e.binary('calibrated_left', ea.STATE, true, false).withLabel('Left calibrated').withDescription('Left motor has limits stored'),
         e.binary('calibrated_right', ea.STATE, true, false).withLabel('Right calibrated').withDescription('Right motor has limits stored'),
         e.enum('motor_state', ea.STATE, ['Opening', 'Closing', 'Stopped', 'Blocked']).withLabel('Motor state').withDescription('Current motor state'),

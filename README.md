@@ -4,7 +4,7 @@ External converter for the Aqara Smart Curtain Motor C4 (`lumi.curtain.acn010`, 
 
 The device support and the first working converter were written by [hippoxd91](https://github.com/hippoxd91) in [Koenkk/zigbee2mqtt#30985](https://github.com/Koenkk/zigbee2mqtt/issues/30985). That submission was closed without being merged. This repo starts from that converter and adds separate left and right controls, per-side calibration, and a reverse switch for the right motor.
 
-Zigbee2MQTT does not include this motor. The converter adds separate controls for both curtains, the left curtain, and the right curtain, plus per-side calibration.
+Zigbee2MQTT does not include this motor. The converter adds separate controls for the left curtain and the right curtain, plus per-side calibration.
 
 ## Install
 
@@ -27,12 +27,13 @@ Restart Zigbee2MQTT. The log should include `Loaded external converter 'aqara_c4
 
 | Control | What it does |
 |---|---|
-| Both curtains | Moves both panels together |
 | Left curtain | Left panel only |
 | Right curtain | Right panel only |
 | Left / Right calibration | Stores that panel's open and closed limits |
-| Reverse right | Flips the right panel. Both curtains then drives each motor separately so the right one stays flipped |
+| Reverse right | Flips Open and Close on the right panel |
 | Swap sides | Renames which motor is left and which is right |
+
+The two panels have different travel, so there is no combined control. In Home Assistant, add a cover group helper and put the left and right curtain covers in it.
 
 100 on a position slider is fully open. 0 is fully closed. Close moves the number down.
 
