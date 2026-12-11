@@ -10,6 +10,7 @@ const ea = exposes.access;
 const manufacturerCode = 0x115f;
 const lumidef = {manufacturerCode, disableDefaultResponse: true};
 const aimed = new Map();
+const justClosed = new Map();
 
 function aimKey(device, side) {
     return `${device.ieeeAddr}:${sideEndpointId(device, side)}`;
@@ -129,7 +130,7 @@ async function commandSide(device, side, value) {
     if (motion !== 'stop') watchPosition(device, side);
 }
 
-async function positionSide(device, side, value) {
+async function positionSide(device, side, value, meta) {
     const ep = device.getEndpoint(sideEndpointId(device, side));
     const ui = Math.max(0, Math.min(100, Number(value)));
     // A position percentage from the closed stop runs the right motor past
@@ -138,11 +139,18 @@ async function positionSide(device, side, value) {
         const key = aimKey(device, side);
         const current = aimed.has(key) ? aimed.get(key) : 0;
         if (Math.abs(ui - current) < 1) return;
-        const opts = {disableDefaultResponse: true, timeout: 300};
-        const hold = Math.min(700, Math.max(120, Math.abs(ui - current) * 15));
-        await ep.command('closuresWindowCovering', wireCommand(side, ui > current ? 'OPEN' : 'CLOSE', device), {}, opts);
-        await sleep(hold);
-        await ep.command('closuresWindowCovering', 'stop', {}, opts);
+        // The first move after Set fully closed must not be a close or a
+        // position command. Both of those run past the stop. Only Open is safe,
+        // and only for a short time.
+        const opening = justClosed.get(key) ? true : ui > current;
+        if (!opening && current <= 0) return;
+        const command = wireCommand(side, opening ? 'OPEN' : 'CLOSE', device);
+        const ms = justClosed.get(key) ? 400 : Math.min(4000, Math.max(250, Math.abs(ui - current) * 40));
+        if (meta && meta.logger) meta.logger.info(`C4 ${side} ${current} -> ${ui} via ${command} for ${ms}ms`);
+        await ep.command('closuresWindowCovering', command, {});
+        await sleep(ms);
+        await ep.command('closuresWindowCovering', 'stop', {});
+        justClosed.set(key, false);
         aimed.set(key, ui);
         watchPosition(device, side);
         return;
@@ -175,11 +183,11 @@ const tz_position = {
     convertSet: async (entity, key, value, meta) => {
         const side = key.slice('position_'.length);
         if (side === 'both' && rightReversed(meta.device)) {
-            await positionSide(meta.device, 'left', value);
-            await positionSide(meta.device, 'right', value);
+            await positionSide(meta.device, 'left', value, meta);
+            await positionSide(meta.device, 'right', value, meta);
             return {state: {position_both: Number(value), position_left: Number(value), position_right: Number(value)}};
         }
-        await positionSide(meta.device, side, value);
+        await positionSide(meta.device, side, value, meta);
         return {state: {[key]: Number(value)}};
     },
     convertGet: async (entity, key, meta) => {
@@ -201,9 +209,18 @@ const tz_calibration = {
         };
         await ep.write('manuSpecificLumi', {0x0407: {value: lookup[value], type: 0x20}}, lumidef);
         const remembered = aimKey(meta.device, side);
-        if (value === 'Set fully open') aimed.set(remembered, 100);
-        if (value === 'Set fully closed') aimed.set(remembered, 0);
-        if (value === 'Reset') aimed.delete(remembered);
+        if (value === 'Set fully open') {
+            aimed.set(remembered, 100);
+            justClosed.set(remembered, false);
+        }
+        if (value === 'Set fully closed') {
+            aimed.set(remembered, 0);
+            justClosed.set(remembered, true);
+        }
+        if (value === 'Reset') {
+            aimed.delete(remembered);
+            justClosed.delete(remembered);
+        }
         if (value === 'Reset') return;
         return {state: {
             [`position_${side}`]: value === 'Set fully open' ? 100 : 0,
