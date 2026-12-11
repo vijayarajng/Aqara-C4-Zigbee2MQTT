@@ -1,3 +1,7 @@
+// Based on the Aqara C4 converter by hippoxd91:
+// https://github.com/Koenkk/zigbee2mqtt/issues/30985
+// That submission was not merged. This file adds per-side controls and calibration.
+
 const m = require('zigbee-herdsman-converters/lib/modernExtend');
 const exposes = require('zigbee-herdsman-converters/lib/exposes');
 const e = exposes.presets;

@@ -2,6 +2,8 @@
 
 External converter for the Aqara Smart Curtain Motor C4 (`lumi.curtain.acn010`, model DSKDJ11LM).
 
+The device support and the first working converter were written by [hippoxd91](https://github.com/hippoxd91) in [Koenkk/zigbee2mqtt#30985](https://github.com/Koenkk/zigbee2mqtt/issues/30985). That submission was closed without being merged. This repo starts from that converter and adds separate left and right controls, per-side calibration, and a reverse switch for the right motor.
+
 Zigbee2MQTT does not include this motor. The converter adds separate controls for both curtains, the left curtain, and the right curtain, plus per-side calibration.
 
 ## Install
