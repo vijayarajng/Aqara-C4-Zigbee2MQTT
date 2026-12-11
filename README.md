@@ -31,7 +31,7 @@ Restart Zigbee2MQTT. The log should include `Loaded external converter 'aqara_c4
 | Left curtain | Left panel only |
 | Right curtain | Right panel only |
 | Left / Right calibration | Stores that panel's open and closed limits |
-| Reverse right | Flips Open and Close on the right panel only |
+| Reverse right | Flips the right panel. Both curtains then drives each motor separately so the right one stays flipped |
 | Swap sides | Renames which motor is left and which is right |
 
 100 on a position slider is fully open. 0 is that side's closed limit.

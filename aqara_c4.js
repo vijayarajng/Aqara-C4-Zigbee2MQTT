@@ -50,6 +50,8 @@ const fz_position = {
         if (raw === undefined || raw > 100) return;
         const side = sideFromEndpointId(meta.device, msg.endpoint.ID);
         if (!side) return;
+        // The combined endpoint reports one percentage and ignores the right-motor reverse.
+        if (side === 'both' && rightReversed(meta.device)) return;
         const reversed = side === 'right' && rightReversed(meta.device);
         const position = reversed ? raw : 100 - raw;
         const payload = {[`position_${side}`]: position};
@@ -79,16 +81,41 @@ const fz_lumi = {
     },
 };
 
+function wireCommand(side, value, device) {
+    let command = {OPEN: 'upOpen', CLOSE: 'downClose', STOP: 'stop', open: 'upOpen', close: 'downClose', stop: 'stop'}[value];
+    const reversed = side === 'right' && rightReversed(device);
+    if (reversed && command === 'upOpen') command = 'downClose';
+    else if (reversed && command === 'downClose') command = 'upOpen';
+    return command;
+}
+
+function wirePercentage(side, value, device) {
+    const reversed = side === 'right' && rightReversed(device);
+    return reversed ? Number(value) : 100 - Number(value);
+}
+
+async function commandSide(device, side, value) {
+    const ep = device.getEndpoint(sideEndpointId(device, side));
+    await ep.command('closuresWindowCovering', wireCommand(side, value, device), {});
+}
+
+async function positionSide(device, side, value) {
+    const ep = device.getEndpoint(sideEndpointId(device, side));
+    await ep.command('closuresWindowCovering', 'goToLiftPercentage', {percentageliftvalue: wirePercentage(side, value, device)});
+}
+
 const tz_move = {
     key: ['state_both', 'state_left', 'state_right'],
     convertSet: async (entity, key, value, meta) => {
         const side = key.slice('state_'.length);
-        const ep = meta.device.getEndpoint(sideEndpointId(meta.device, side));
-        let command = {OPEN: 'upOpen', CLOSE: 'downClose', STOP: 'stop', open: 'upOpen', close: 'downClose', stop: 'stop'}[value];
-        const reversed = side === 'right' && rightReversed(meta.device);
-        if (reversed && command === 'upOpen') command = 'downClose';
-        else if (reversed && command === 'downClose') command = 'upOpen';
-        await ep.command('closuresWindowCovering', command, {});
+        // The combined endpoint moves the right motor in its native direction.
+        // With reverse on, drive each motor so the right one stays reversed.
+        if (side === 'both' && rightReversed(meta.device)) {
+            await commandSide(meta.device, 'left', value);
+            await commandSide(meta.device, 'right', value);
+            return;
+        }
+        await commandSide(meta.device, side, value);
     },
 };
 
@@ -96,10 +123,12 @@ const tz_position = {
     key: ['position_both', 'position_left', 'position_right'],
     convertSet: async (entity, key, value, meta) => {
         const side = key.slice('position_'.length);
-        const ep = meta.device.getEndpoint(sideEndpointId(meta.device, side));
-        const reversed = side === 'right' && rightReversed(meta.device);
-        const percentage = reversed ? Number(value) : 100 - Number(value);
-        await ep.command('closuresWindowCovering', 'goToLiftPercentage', {percentageliftvalue: percentage});
+        if (side === 'both' && rightReversed(meta.device)) {
+            await positionSide(meta.device, 'left', value);
+            await positionSide(meta.device, 'right', value);
+            return {state: {position_both: Number(value), position_left: Number(value), position_right: Number(value)}};
+        }
+        await positionSide(meta.device, side, value);
         return {state: {[key]: Number(value)}};
     },
     convertGet: async (entity, key, meta) => {
