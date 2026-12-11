@@ -52,8 +52,9 @@ const fz_position = {
         if (!side) return;
         // The combined endpoint reports one percentage and ignores the right-motor reverse.
         if (side === 'both' && rightReversed(meta.device)) return;
-        // Show the motor's own percentage. Fully closed reports 0, fully open reports 100.
-        const position = raw;
+        // Right motor reports a higher number as it closes. Show the opposite,
+        // so 100 on the slider is open and 0 is closed.
+        const position = side === 'right' && rightReversed(meta.device) ? 100 - raw : raw;
         const payload = {[`position_${side}`]: position};
         if (position === 100) payload[`state_${side}`] = 'OPEN';
         if (position === 0) payload[`state_${side}`] = 'CLOSE';
@@ -90,7 +91,9 @@ function wireCommand(side, value, device) {
 }
 
 function wirePercentage(side, value, device) {
-    return Number(value);
+    const position = Number(value);
+    if (side === 'right' && rightReversed(device)) return 100 - position;
+    return position;
 }
 
 async function commandSide(device, side, value) {
@@ -237,7 +240,7 @@ module.exports = {
         e.enum('motor_state', ea.STATE, ['Opening', 'Closing', 'Stopped', 'Blocked']).withLabel('Motor state').withDescription('Current motor state'),
         e.numeric('speed', ea.ALL).withLabel('Speed').withValueMin(1).withValueMax(100).withUnit('%').withDescription('Motor speed'),
         e.binary('swap_sides', ea.STATE_SET, true, false).withLabel('Swap sides').withDescription('Swap which motor is called left and which is called right. Reverse right follows the control named Right.').withCategory('config'),
-        e.binary('reverse_right', ea.STATE_SET, true, false).withLabel('Reverse right').withDescription('Open and Close are backwards on the control named Right').withCategory('config'),
+        e.binary('reverse_right', ea.STATE_SET, true, false).withLabel('Reverse right').withDescription('Open, Close, and the position slider are backwards on the control named Right').withCategory('config'),
     ],
     configure: async (device, coordinatorEndpoint) => {
         for (const endpointId of [1, 2, 3]) {
