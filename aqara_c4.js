@@ -11,9 +11,14 @@ const manufacturerCode = 0x115f;
 const lumidef = {manufacturerCode, disableDefaultResponse: true};
 const aimed = new Map();
 const justClosed = new Map();
+const displayed = new Map();
 
 function aimKey(device, side) {
     return `${device.ieeeAddr}:${sideEndpointId(device, side)}`;
+}
+
+function displayedKey(device, endpointId) {
+    return `${device.ieeeAddr}:${endpointId}`;
 }
 
 function sleep(ms) {
@@ -98,6 +103,7 @@ const fz_position = {
         // Home Assistant's cover group uses this open/closed state for each
         // member. Leaving it at CLOSE while the position is 41 keeps the row
         // shown as fully closed.
+        displayed.set(displayedKey(meta.device, msg.endpoint.ID), position);
         const payload = {
             [`position_${side}`]: position,
             [`state_${side}`]: position === 0 ? 'CLOSE' : 'OPEN',
@@ -173,11 +179,22 @@ async function positionSide(device, side, value, meta) {
     // that limit. Drive it with Open and Close, which already stop at the limits.
     if (sideIsReversed(device, side)) {
         const key = aimKey(device, side);
-        const current = aimed.has(key) ? aimed.get(key) : 0;
+        const reported = displayed.get(key);
+        const current = reported !== undefined ? reported : (aimed.has(key) ? aimed.get(key) : 0);
+        // 0 and 100 have to run to the calibrated stop. A timed move stops
+        // early, then records the requested end, so the next move to that
+        // end is skipped while the panel is still part way.
+        if (ui === 0) {
+            await commandSide(device, side, 'CLOSE');
+            justClosed.set(key, true);
+            return;
+        }
+        if (ui === 100) {
+            await commandSide(device, side, 'OPEN');
+            justClosed.set(key, false);
+            return;
+        }
         if (Math.abs(ui - current) < 1) return;
-        // Increases were recorded even though a short Open never left the stop.
-        // The next decrease then sent Close from the closed limit and ran past it.
-        // Until an Open has actually run, ignore anything that is not an increase.
         if (justClosed.get(key)) {
             if (ui <= current) return;
             const command = wireCommand(side, 'OPEN', device);
@@ -186,7 +203,6 @@ async function positionSide(device, side, value, meta) {
             await sleep(1500);
             await ep.command('closuresWindowCovering', 'stop', {});
             justClosed.set(key, false);
-            aimed.set(key, ui);
             watchPosition(device, side);
             return;
         }
@@ -198,7 +214,6 @@ async function positionSide(device, side, value, meta) {
         await ep.command('closuresWindowCovering', command, {});
         await sleep(ms);
         await ep.command('closuresWindowCovering', 'stop', {});
-        aimed.set(key, ui);
         watchPosition(device, side);
         return;
     }
