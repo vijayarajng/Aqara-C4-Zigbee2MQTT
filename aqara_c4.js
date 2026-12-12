@@ -12,6 +12,8 @@ const lumidef = {manufacturerCode, disableDefaultResponse: true};
 const aimed = new Map();
 const justClosed = new Map();
 const displayed = new Map();
+const calibrating = new Map();
+const calibrationEnds = new Map();
 
 function aimKey(device, side) {
     return `${device.ieeeAddr}:${sideEndpointId(device, side)}`;
@@ -104,6 +106,14 @@ const fz_position = {
         // member. Leaving it at CLOSE while the position is 41 keeps the row
         // shown as fully closed.
         displayed.set(displayedKey(meta.device, msg.endpoint.ID), position);
+        // Home Assistant disables Open at 100% and Close at 0%. During
+        // calibration the ends are not known yet, so keep both buttons available.
+        if (calibrating.get(aimKey(meta.device, side))) {
+            return {
+                [`position_${side}`]: 50,
+                [`state_${side}`]: 'STOP',
+            };
+        }
         const payload = {
             [`position_${side}`]: position,
             [`state_${side}`]: position === 0 ? 'CLOSE' : 'OPEN',
@@ -236,6 +246,9 @@ const tz_move = {
         await commandSide(meta.device, side, value);
         const motion = String(value).toUpperCase();
         if (motion === 'STOP') return;
+        if (calibrating.get(aimKey(meta.device, side))) {
+            return commandState(meta, side, {position: 50, state: 'STOP'});
+        }
         const position = motion === 'OPEN' ? 100 : 0;
         return commandState(meta, side, {position, state: motion});
     },
@@ -252,6 +265,9 @@ const tz_position = {
             return {state: {position_both: Number(value), position_left: Number(value), position_right: Number(value)}};
         }
         await positionSide(meta.device, side, value, meta);
+        if (calibrating.get(aimKey(meta.device, side))) {
+            return commandState(meta, side, {position: 50, state: 'STOP'});
+        }
         return commandState(meta, side, {position: Number(value)});
     },
     convertGet: async (entity, key, meta) => {
@@ -280,19 +296,29 @@ const tz_calibration = {
         };
         await ep.write('manuSpecificLumi', {0x0407: {value: lookup[value], type: 0x20}}, lumidef);
         const remembered = aimKey(meta.device, side);
+        if (value === 'Reset') {
+            aimed.delete(remembered);
+            justClosed.delete(remembered);
+            calibrationEnds.set(remembered, {open: false, closed: false});
+            calibrating.set(remembered, true);
+            return commandState(meta, side, {position: 50, state: 'STOP'});
+        }
+        const ends = calibrationEnds.get(remembered) || {open: false, closed: false};
         if (value === 'Set fully open') {
             aimed.set(remembered, 100);
             justClosed.set(remembered, false);
+            ends.open = true;
         }
         if (value === 'Set fully closed') {
             aimed.set(remembered, 0);
             justClosed.set(remembered, true);
+            ends.closed = true;
         }
-        if (value === 'Reset') {
-            aimed.delete(remembered);
-            justClosed.delete(remembered);
+        calibrationEnds.set(remembered, ends);
+        calibrating.set(remembered, !(ends.open && ends.closed));
+        if (calibrating.get(remembered)) {
+            return commandState(meta, side, {position: 50, state: 'STOP'});
         }
-        if (value === 'Reset') return;
         return commandState(meta, side, {
             position: value === 'Set fully open' ? 100 : 0,
             state: value === 'Set fully open' ? 'OPEN' : 'CLOSE',
