@@ -53,6 +53,21 @@ function sideIsReversed(device, side) {
     return endpointId != null && sideEndpointId(device, side) === endpointId;
 }
 
+function sideFromCommand(key, meta) {
+    if (meta && (meta.endpoint_name === 'left' || meta.endpoint_name === 'right' || meta.endpoint_name === 'both')) {
+        return meta.endpoint_name;
+    }
+    const match = String(key).match(/_(left|right|both)$/);
+    return match ? match[1] : undefined;
+}
+
+function commandState(meta, side, payload) {
+    if (meta && meta.endpoint_name) return {state: payload};
+    const prefixed = {};
+    for (const [name, value] of Object.entries(payload)) prefixed[`${name}_${side}`] = value;
+    return {state: prefixed};
+}
+
 function curtainCover(side, title) {
     const cover = e.cover_position().withEndpoint(side);
     cover.withLabel(title);
@@ -188,9 +203,10 @@ async function positionSide(device, side, value, meta) {
 }
 
 const tz_move = {
-    key: ['state_both', 'state_left', 'state_right'],
+    key: ['state', 'state_both', 'state_left', 'state_right'],
     convertSet: async (entity, key, value, meta) => {
-        const side = key.slice('state_'.length);
+        const side = sideFromCommand(key, meta);
+        if (!side) return;
         // The combined endpoint moves the right motor in its native direction.
         // With reverse on, drive each motor so the right one stays reversed.
         if (side === 'both' && rightReversed(meta.device)) {
@@ -202,33 +218,36 @@ const tz_move = {
         const motion = String(value).toUpperCase();
         if (motion === 'STOP') return;
         const position = motion === 'OPEN' ? 100 : 0;
-        return {state: {[`position_${side}`]: position, [`state_${side}`]: motion}};
+        return commandState(meta, side, {position, state: motion});
     },
 };
 
 const tz_position = {
-    key: ['position_both', 'position_left', 'position_right'],
+    key: ['position', 'position_both', 'position_left', 'position_right'],
     convertSet: async (entity, key, value, meta) => {
-        const side = key.slice('position_'.length);
+        const side = sideFromCommand(key, meta);
+        if (!side) return;
         if (side === 'both' && rightReversed(meta.device)) {
             await positionSide(meta.device, 'left', value, meta);
             await positionSide(meta.device, 'right', value, meta);
             return {state: {position_both: Number(value), position_left: Number(value), position_right: Number(value)}};
         }
         await positionSide(meta.device, side, value, meta);
-        return {state: {[key]: Number(value)}};
+        return commandState(meta, side, {position: Number(value)});
     },
     convertGet: async (entity, key, meta) => {
-        const side = key.slice('position_'.length);
+        const side = sideFromCommand(key, meta);
+        if (!side) return;
         const ep = meta.device.getEndpoint(sideEndpointId(meta.device, side));
         await ep.read('closuresWindowCovering', ['currentPositionLiftPercentage']);
     },
 };
 
 const tz_calibration = {
-    key: ['calibration_both', 'calibration_left', 'calibration_right'],
+    key: ['calibration', 'calibration_both', 'calibration_left', 'calibration_right'],
     convertSet: async (entity, key, value, meta) => {
-        const side = key.slice('calibration_'.length);
+        const side = sideFromCommand(key, meta);
+        if (!side) return;
         const ep = meta.device.getEndpoint(sideEndpointId(meta.device, side));
         // 0x01 is the motor's open end and 0x02 is its closed end, in the motor's
         // own direction. Reverse right flips that direction, so the two ends swap.
@@ -255,10 +274,10 @@ const tz_calibration = {
             justClosed.delete(remembered);
         }
         if (value === 'Reset') return;
-        return {state: {
-            [`position_${side}`]: value === 'Set fully open' ? 100 : 0,
-            [`state_${side}`]: value === 'Set fully open' ? 'OPEN' : 'CLOSE',
-        }};
+        return commandState(meta, side, {
+            position: value === 'Set fully open' ? 100 : 0,
+            state: value === 'Set fully open' ? 'OPEN' : 'CLOSE',
+        });
     },
 };
 
@@ -288,7 +307,7 @@ const tz_swap_sides = {
 };
 
 const tz_reverse_right = {
-    key: ['reverse_right'],
+    key: ['reverse', 'reverse_right'],
     convertSet: async (entity, key, value, meta) => {
         if (!meta.device.meta) meta.device.meta = {};
         meta.device.meta.reverse_right = value;
@@ -309,6 +328,13 @@ module.exports = {
     description: 'Aqara Smart Curtain Motor C4',
     fromZigbee: [fz_position, fz_lumi],
     toZigbee: [tz_move, tz_position, tz_calibration, tz_speed, tz_swap_sides, tz_reverse_right],
+    endpoint: (device) => {
+        const swapped = !!(device.meta && device.meta.swap_sides);
+        return {
+            left: swapped ? 3 : 2,
+            right: swapped ? 2 : 3,
+        };
+    },
     extend: [
         m.deviceAddCustomCluster('manuSpecificLumi', {
             name: 'manuSpecificLumi',
