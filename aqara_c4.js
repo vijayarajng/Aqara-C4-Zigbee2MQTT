@@ -95,9 +95,13 @@ const fz_position = {
         // The reversed motor reports 0 at fully open and 100 at fully closed.
         // Show the opposite, so the slider matches the other curtain.
         const position = sideIsReversed(meta.device, side) ? 100 - raw : raw;
-        const payload = {[`position_${side}`]: position};
-        if (position === 100) payload[`state_${side}`] = 'OPEN';
-        if (position === 0) payload[`state_${side}`] = 'CLOSE';
+        // Home Assistant's cover group uses this open/closed state for each
+        // member. Leaving it at CLOSE while the position is 41 keeps the row
+        // shown as fully closed.
+        const payload = {
+            [`position_${side}`]: position,
+            [`state_${side}`]: position === 0 ? 'CLOSE' : 'OPEN',
+        };
         return payload;
     },
 };
